@@ -7,6 +7,38 @@ when a PR needs your attention.
 
 Stdlib Python only. No database, no build step.
 
+## Screenshots
+
+### PR Review Board
+
+![Board overview](screenshots/01-board-overview.png)
+
+Open PRs waiting for your review, with CI state, AI review status, and safe-to-approve verdict.
+
+### PR Detail
+
+![PR detail](screenshots/02-pr-detail.png)
+
+AI review findings, diff sections grouped by kind (DTOs, OpenAPI, schema, logic flow, tests, config).
+
+### PR Actions
+
+![PR actions](screenshots/03-pr-actions.png)
+
+Call chains, inline review notes, and the action drawer (ask agent, re-run review, comment, approve, merge).
+
+### Agent Dashboard
+
+![Agent Dashboard](screenshots/04-agent-dashboard.png)
+
+Supervisor agent, Task Runner pipeline, and task history.
+
+### Helper Agents
+
+![Agent cards](screenshots/05-agent-cards.png)
+
+Read-only helper agents: PR Triage, Jira Planner, Pre-push Checker, Upstream Status, Tech-debt Drafter, Code Explorer.
+
 ## Features
 
 - **Review board** (`/review`): every open PR where you are a reviewer, with CI state and AI review status.
