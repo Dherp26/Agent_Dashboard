@@ -1,0 +1,51 @@
+<!-- Copyright (c) 2026 Siddharta. MIT License — see LICENSE. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PR Review</title>
+<link rel="stylesheet" href="/static/app.css">
+<script>window.BOARD_TOKEN = "__TOKEN__";</script>
+<script>window.BOARD_CONFIG = "__BOARD_CONFIG__";</script>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <div class="panel-head">
+      <span class="agent-name">pr-reviewer</span>
+      <span id="agent-state" class="pill">IDLE</span>
+    </div>
+    <div id="chat" class="chat"><div class="muted small">Open a PR to talk to the agent.</div></div>
+    <div id="applies" class="applies"></div>
+    <div id="anchor" class="anchor hidden"></div>
+    <textarea id="input" placeholder="Ask the agent a question, or write the PR comment…"></textarea>
+    <div class="actions">
+      <button id="btn-ask">Ask agent</button>
+      <button id="btn-review" class="wide">Re-run review</button>
+      <button id="btn-comment">Comment on PR</button>
+      <button id="btn-changes" class="danger">Request changes</button>
+      <button id="btn-approve" class="ok">Approve</button>
+      <button id="btn-merge" class="primary wide">Approve + merge</button>
+    </div>
+    <p class="muted small">Comment and Request changes post your text to Bitbucket. Ask agent stays local.
+      Actions apply to the ticked PRs. Click a diff line to anchor an inline comment.</p>
+  </aside>
+  <main id="main">
+    <header class="topbar">
+      <a href="/agents" class="tab" id="agents-link">← Agents</a>
+      <a href="#" class="brand">PR Review</a>
+      <nav id="tabs" class="tabs"></nav>
+      <form id="open-form" class="open-form">
+        <select id="open-repo"></select>
+        <input id="open-id" placeholder="PR #" inputmode="numeric" size="6">
+        <button>Open</button>
+      </form>
+      <button id="btn-refresh" title="Refresh PR list">↻</button>
+    </header>
+    <div id="content"></div>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

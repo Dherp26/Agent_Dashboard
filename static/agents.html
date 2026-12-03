@@ -1,0 +1,55 @@
+<!-- Copyright (c) 2026 Siddharta. MIT License — see LICENSE. -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Dashboard</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/agents.css">
+<script>window.BOARD_TOKEN = "__TOKEN__";</script>
+<script>window.BOARD_CONFIG = "__BOARD_CONFIG__";</script>
+</head>
+<body>
+<header class="topbar">
+  <a href="/agents" class="brand">Agent Dashboard</a>
+  <nav class="tabs">
+    <a class="tab active" href="/agents">Agents</a>
+    <a class="tab" href="/review">PR Review</a>
+  </nav>
+  <span id="stats" class="muted small"></span>
+  <button id="btn-refresh" title="Refresh">↻</button>
+</header>
+
+<div id="layout">
+  <main id="dash">
+    <section id="supervisor" class="card sup"></section>
+    <section id="ready-push"></section>
+    <h2 class="section-title">Task Runner <span class="muted small">ticket in → plan → code + tests → independent review → fixes → PR draft; push only when you press the button</span></h2>
+    <section id="taskrunner" class="card tr">
+      <textarea id="tr-text" placeholder="Ticket key and any notes, e.g. 'PROJ-123' or 'PROJ-123: return 404 instead of 500 when the order is missing'. Base, branch and targets come from the ticket's Fix Version; you confirm them next."></textarea>
+      <div class="row tr-form">
+        <select id="tr-repo"></select>
+        <label class="small skip"><input type="checkbox" id="tr-skip-plan"> Skip plan (small tickets)</label>
+        <button id="tr-jira" class="small" title="Read ticket Fix Version and text from Jira">Jira: …</button>
+        <button class="primary" id="tr-start">Start task</button>
+      </div>
+      <div id="tr-list"></div>
+    </section>
+    <h2 class="section-title">Agents <span class="muted small">read-only · they draft and report; pushes, merges, comments and tickets stay with you</span></h2>
+    <div id="grid" class="grid"></div>
+  </main>
+  <aside id="drawer" class="drawer hidden">
+    <div class="drawer-head">
+      <span id="drawer-title" class="title"></span>
+      <button id="drawer-close" title="Close">✕</button>
+    </div>
+    <div class="drawer-body">
+      <div id="run-list" class="run-list"></div>
+      <div id="run-view" class="run-view"></div>
+    </div>
+  </aside>
+</div>
+<script src="/static/agents.js"></script>
+</body>
+</html>

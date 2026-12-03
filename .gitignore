@@ -1,0 +1,9 @@
+config.json
+data/
+__pycache__/
+*.pyc
+tools/.m2-classpath.txt
+.javatest/
+*.bak*
+*.log
+.DS_Store
