@@ -1,13 +1,12 @@
-<!-- Copyright (c) 2026 Siddharta. MIT License — see LICENSE. -->
 <!doctype html>
+<!-- PR Review Board. Created by Siddharta. MIT License, see LICENSE. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PR Review</title>
 <link rel="stylesheet" href="/static/app.css">
-<script>window.BOARD_TOKEN = "__TOKEN__";</script>
-<script>window.BOARD_CONFIG = "__BOARD_CONFIG__";</script>
+<script>window.BOARD_TOKEN = "__TOKEN__"; window.BOARD_CONFIG = __CONFIG__;</script>
 </head>
 <body>
 <div id="app">
@@ -33,6 +32,7 @@
   </aside>
   <main id="main">
     <header class="topbar">
+      <button type="button" class="menu-btn" id="panel-toggle" aria-controls="panel" aria-expanded="true" aria-label="Hide reviewer panel" title="Hide reviewer panel"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
       <a href="/agents" class="tab" id="agents-link">← Agents</a>
       <a href="#" class="brand">PR Review</a>
       <nav id="tabs" class="tabs"></nav>

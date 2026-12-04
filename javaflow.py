@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+# PR Review Board. Created by Siddharta. MIT License, see LICENSE.
 """Java method extraction and call-chain building for the PR review page.
 
 Heuristic, not a compiler: methods are found by brace structure, calls are

@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+# PR Review Board. Created by Siddharta. MIT License, see LICENSE.
 """Agent dashboard: named headless Claude agents, their runs, and a supervisor that audits them.
 
 Every agent is a `claude -p` call with a fixed read-only tool allowlist. Agents never push,
@@ -13,9 +13,10 @@ import time
 import uuid
 from pathlib import Path
 
+import usage
+
 import config
 
-HOME = Path.home()
 DATA = Path(__file__).parent / "data"
 AGENTS_DIR = DATA / "agents"
 MAX_PARALLEL = 3
@@ -38,7 +39,7 @@ AGENTS = {
     "pr-triage": {
         "name": "PR Triage",
         "about": "Ranks the PRs waiting for your review: size, risk, which ones share a branch, what to read first.",
-        "input": "Optional focus, e.g. 'only the API repo' or 'which one is riskiest?'",
+        "input": "Optional focus, e.g. 'only one repo' or 'which one is riskiest?'",
         "repo": True, "tools": READ + GIT_READ, "board": True,
         "prompt": lambda text, repo, ctx: (
             "You triage the Bitbucket PRs waiting for the user's review. Open PRs (JSON):\n"
@@ -49,27 +50,39 @@ AGENTS = {
             f"{RULES}\nUser focus: {text or '(none)'}"),
     },
     "jira-planner": {
-        "name": "Ticket Planner",
+        "name": "Jira Planner",
         "about": "Reads a Jira ticket and drafts the implementation plan. Never writes code.",
         "input": f"Ticket key, e.g. {config.TICKET_EXAMPLE}, plus any notes",
         "repo": True, "tools": READ + GIT_READ + JIRA_READ,
         "prompt": lambda text, repo, ctx: (
-            "Plan the work for this ticket: fetch it with the Atlassian tools when available, find the affected modules, "
-            "and write the plan with affected files, checklist, edge cases and open questions. Do not comment on the "
-            "ticket and do not write code. Use the repo rules in CLAUDE.md / AGENTS.md / .claude/rules. "
+            "Plan this ticket: fetch it with the Atlassian tools, find the affected modules, then write the plan with "
+            "affected files, a checklist, edge cases and open questions. Do not comment on the ticket and do not write code. Use the repo rules in CLAUDE.md / AGENTS.md / .claude/rules. "
             f"{RULES}\nTicket and notes: {text}"),
     },
     "prepush": {
         "name": "Pre-push Checker",
-        "about": "Checks a branch against the repo's rules and reviews it before you push. Reports only, never pushes.",
+        "about": "Checks a branch against the repo rules and reviews it before you push. Reports only, never pushes.",
         "input": f"Branch name and its PR target, e.g. '{config.TICKET_EXAMPLE} -> main'",
         "repo": True, "tools": READ + GIT_READ,
         "prompt": lambda text, repo, ctx: (
-            "Check the branch below against the repo rules (CLAUDE.md, AGENTS.md, .claude/rules), using "
+            "Check the branch below against the repo rules (CLAUDE.md, AGENTS.md, .claude/rules/ if present), using "
             "`git fetch origin` and `git diff origin/<target>...origin/<branch>` instead of the working tree. Then review "
             "the same diff for correctness: behaviour changes, null handling, N+1 or unbounded queries, API contract "
             "changes, missing tests. Report violations and findings as `file:line — defect — failure scenario — severity`. "
             f"Do not commit or push. {RULES}\nBranch: {text}"),
+    },
+    "upstream-status": {
+        "name": "Upstream Status",
+        "about": "Shows which release branches are missing commits from the branch below them. Never creates or merges PRs.",
+        "input": "Optional: a branch or ticket to trace",
+        "repo": True, "tools": READ + GIT_READ,
+        "prompt": lambda text, repo, ctx: (
+            "Report the upstream propagation state of this repo. List the release, hotfix and main branches on origin "
+            "(`git ls-remote --heads origin`), order them oldest to newest, and for each hop count the commits of the "
+            "older branch missing from the newer one (`git log --oneline --no-merges <newer>..<older>`), with the "
+            "ticket keys in their messages. Output: chain table (hop, missing commit count, tickets) and what a human "
+            "should do next. Never create, approve, "
+            f"merge or decline a PR, never tag. {RULES}\nFocus: {text or '(whole chain)'}"),
     },
     "tech-debt": {
         "name": "Tech-debt Drafter",
@@ -77,7 +90,8 @@ AGENTS = {
         "input": "Describe the debt (and file:line if you have it)",
         "repo": True, "tools": READ + GIT_READ,
         "prompt": lambda text, repo, ctx: (
-            "Draft a tech-debt ticket with the sections Context, Debt, Location, Why it's debt, Proposed fix, Acceptance, plus a summary line `Tech debt: ...`. "
+            "Draft a tech-debt ticket with these sections: Context, Debt, Location, Why it's debt, Proposed fix, "
+            "Acceptance, plus a summary line `Tech debt: ...`. "
             "Confirm every location with Grep/Read; never invent one. Do NOT create the Jira issue: output the draft "
             f"only. {RULES}\nDebt: {text}"),
     },
@@ -144,6 +158,7 @@ def _claude(prompt, cwd, tools, session=None, add_dirs=()):
         res = json.loads(out)
     except ValueError:
         return {"ok": False, "text": (out or p.stderr.decode(errors="replace"))[-4000:], "secs": time.time() - started}
+    usage.record("agent", res)
     return {"ok": not res.get("is_error"), "text": res.get("result") or res.get("error") or out,
             "session": res.get("session_id"), "cost": res.get("total_cost_usd"), "turns": res.get("num_turns"),
             "secs": round(time.time() - started)}
@@ -213,7 +228,7 @@ def supervisor_prompt(question):
         index.append(f"- PR review chat {f}")
     return (
         "You are the supervisor of a set of read-only engineering agents working on these repos: "
-        f"{', '.join(f'{n} ({p})' for n, p in config.REPOS.items())}. Their runs are JSON files: `input` is what "
+        + ", ".join(f"{n} ({d})" for n, d in config.REPOS.items()) + ". Their runs are JSON files: `input` is what "
         "they were asked, `output` what they answered, `status`/`cost`/`secs` how it went. Recent runs:\n"
         + ("\n".join(index) or "(no runs yet)") +
         "\n\nWhen auditing a run: did it answer what was asked; are its file:line claims real (open the code and "
@@ -267,6 +282,9 @@ def scheduler_loop(repos, ctx_fn, log):
             if time.time() - last_fire.get(aid, boot) < minutes * 60:
                 continue
             last_fire[aid] = time.time()
+            if usage.status()["over"]:
+                log(f"scheduled run skipped: {aid}: weekly token limit reached")
+                continue
             text = AUDIT_REQUEST if aid == "supervisor" else ""
             try:
                 start_run(aid, text, config.DEFAULT_REPO, repos, ctx_fn)

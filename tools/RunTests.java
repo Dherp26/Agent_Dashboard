@@ -1,4 +1,6 @@
-// Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+/**
+ * PR Review Board. Created by Siddharta. MIT License, see LICENSE.
+ */
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;

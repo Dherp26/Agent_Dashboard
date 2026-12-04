@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
-# Compile a Java checkout and run JUnit 5 test classes without Maven (for machines with no mvn).
+# PR Review Board. Created by Siddharta. MIT License, see LICENSE.
+# Compile a Maven Java checkout and run JUnit 5 test classes without Maven (fast, no mvn needed).
+# Only needs the dependencies to be in ~/.m2 already (one earlier Maven build, or a copied ~/.m2).
 #
 # usage: javatest.sh <repo-dir> <TestClass|package.> [...]
-#   e.g. javatest.sh ~/code/backend com.example.orders.OrderServiceTest
+#   e.g. javatest.sh ~/code/my-service com.example.orders.OrderServiceTest
 #
 # Classpath = newest version of every jar in ~/.m2 (cached). Output goes to <repo-dir>/.javatest/
 # (untracked; add it to .git/info/exclude). Exit 0 only if tests were found and all passed.

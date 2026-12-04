@@ -1,4 +1,6 @@
-/* Copyright (c) 2026 Siddharta. MIT License — see LICENSE. */
+/**
+ * PR Review Board. Created by Siddharta. MIT License, see LICENSE.
+ */
 body { display: block; }
 #layout { display: grid; grid-template-columns: minmax(0, 1fr); }
 #layout.with-drawer { grid-template-columns: minmax(0, 1fr) minmax(0, 560px); }
@@ -65,7 +67,7 @@ table.mdt th { background: var(--bg); }
 .tr { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
 .tr textarea { min-height: 70px; }
 .tr-form { flex-wrap: wrap; gap: 6px; }
-.tr-form input, .tr-form select { flex: 1 1 180px; min-width: 0; font: inherit; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+.tr-form input:not([type=checkbox]), .tr-form select { flex: 1 1 180px; min-width: 0; font: inherit; padding: 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
 .tr-table td { vertical-align: top; }
 .chain { display: inline-flex; flex-wrap: wrap; gap: 2px; align-items: center; font-size: 12px; }
 .chain .st { padding: 1px 6px; border-radius: 8px; border: 1px solid currentColor; opacity: .9; }
@@ -77,6 +79,7 @@ table.mdt th { background: var(--bg); }
 .error-text { color: var(--bad); white-space: pre-wrap; }
 
 .tr-form .skip { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.tr-form .skip input { margin: 0; flex: none; }
 #task-dialog { border: 1px solid var(--line, #ccc); border-radius: 10px; padding: 0; width: min(560px, calc(100vw - 32px)); background: var(--card, #fff); color: inherit; }
 #task-dialog::backdrop { background: rgba(0, 0, 0, .4); }
 .tdlg { padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; }

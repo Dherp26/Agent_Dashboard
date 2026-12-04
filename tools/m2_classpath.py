@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+# PR Review Board. Created by Siddharta. MIT License, see LICENSE.
 """Write a classpath made of the newest version of every artifact in ~/.m2/repository."""
 import os
 import re

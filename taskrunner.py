@@ -1,4 +1,4 @@
-# Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+# PR Review Board. Created by Siddharta. MIT License, see LICENSE.
 """Task Runner: one task in, a tested and independently reviewed local branch plus a PR draft out.
 
 Pipeline, every stage a headless `claude -p` call recorded on the task:
@@ -18,6 +18,8 @@ import threading
 import time
 import uuid
 from pathlib import Path
+
+import usage
 
 import config
 import jira
@@ -41,7 +43,7 @@ JIRA_READ = [f"mcp__claude_ai_Atlassian_Rovo__{t}" for t in
               "getAccessibleAtlassianResources")]
 
 
-JIRA_CLOUD_ID = config.JIRA_CLOUD_ID
+JIRA_CLOUD_ID = config.JIRA_CLOUD_ID or config.JIRA_SITE
 JIRA_HINT = f", cloudId {JIRA_CLOUD_ID}" if JIRA_CLOUD_ID else ""
 
 
@@ -54,9 +56,9 @@ BUILD_TOOLS = (READ + ["Edit", "Write", f"Bash({JAVATEST}:*)", "Bash(ls:*)"]
 REVIEW_TOOLS = READ + git_tools(GIT_CMDS_READ)
 NEVER = [f"Bash({p}git {c}:*)" for p in ("", "rtk ") for c in ("push", "reset", "checkout", "switch", "rebase", "stash")]
 
-# Default reviewers per repo (Atlassian account ids, from config.json); the author is excluded.
+# Default PR reviewers per repo (Bitbucket account ids, from config.json); the author is excluded.
 ME_ACCOUNT = config.ME_ACCOUNT
-REVIEWERS = config.DEFAULT_REVIEWERS
+REVIEWERS = config.REVIEWERS
 
 ACTIVE = ("queued", "setup", "planning", "building", "reviewing", "fixing", "drafting")
 PLAN_TOOLS = REVIEW_TOOLS + JIRA_READ
@@ -145,8 +147,8 @@ def _version_key(name):
 
 
 def resolve_branch(repo_dir, spec):
-    """Turn a short spec into a remote branch: an exact name wins; otherwise "1.4", "1.4.0_rc2" or
-    "release/1.4" match release/ and hotfix/ branches whose version starts with it (1.4 never matches 1.40),
+    """Turn a short spec into a remote branch: an exact name wins; otherwise "5.38", "5.38.0_rc2" or
+    "release/5.38" match release/ and hotfix/ branches whose version starts with it (5.3 never matches 5.38),
     and the highest version is picked. Returns (branch, candidates highest first)."""
     spec = (spec or "").strip()
     if not spec:
@@ -161,7 +163,7 @@ def resolve_branch(repo_dir, spec):
     candidates = sorted((n for n in names if n.startswith(prefixes)
                          and pattern.match(n.split("/", 1)[1].lower())), key=_version_key, reverse=True)
     if not candidates:
-        raise ValueError(f"no remote branch matches '{spec}' (use dev, an exact name, or a version such as 1.4)")
+        raise ValueError(f"no remote branch matches '{spec}' (use dev, an exact name, or a version such as 5.38)")
     return candidates[0], candidates
 
 
@@ -194,6 +196,7 @@ def _claude(prompt, cwd, tools, model, session=None, resume=False, tid=None):
         res = json.loads(out)
     except ValueError:
         return {"ok": False, "text": (out or err_b.decode(errors="replace"))[-4000:], "secs": round(time.time() - started)}
+    usage.record("task", res)
     return {"ok": not res.get("is_error"), "text": res.get("result") or res.get("error") or out,
             "session": res.get("session_id"), "cost": res.get("total_cost_usd"), "secs": round(time.time() - started)}
 
@@ -220,8 +223,8 @@ def _stage(task, name, prompt, tools, model, session=None, resume=False, cwd=Non
 # ---------------------------------------------------------------- prompts
 
 RULES = (
-    "Follow CLAUDE.md, AGENTS.md and every file in .claude/rules/ of this repo (conventions, error handling, "
-    "API docs, migration naming per the repo's own existing files). Work only inside the current directory, which is a dedicated git worktree on its own "
+    "Follow CLAUDE.md, AGENTS.md and every file in .claude/rules/ of this repo if they exist, and the conventions of "
+    "the existing code (naming, error handling, API docs, migration naming). Work only inside the current directory, which is a dedicated git worktree on its own "
     "branch. Never push, never switch branches, never touch other checkouts. No customer PII anywhere.")
 
 
@@ -229,16 +232,17 @@ def build_prompt(t):
     tag = release_tag(t["base"])
     fmt = f"{t['ticket']} - {tag} <Verb> <what>" if tag else f"{t['ticket']} - <Verb> <what>"
     return (
-        "You are the implementer for one task. Take it from requirements to committed, tested "
+        "You are the implementer for one task in this repository. Take it from requirements to committed, tested "
         f"code.\n\nTask:\n{t['text']}\n\nRepo: {t['repo']}. Branch `{t['branch']}` was cut from `origin/{t['base']}` "
         f"(the PR target{'s are ' + ', '.join(t['targets']) if len(t['targets']) > 1 else ''}).\n\n"
         "Steps:\n"
         f"1. {ticket_block(t)}"
-        "Note the acceptance criteria. Read the relevant code and .knowledge/ files before deciding anything.\n"
-        "2. Follow the repo rules (CLAUDE.md, AGENTS.md, .claude/rules). If scope, behaviour, error codes, permissions, data shape or migrations are "
+        "Note the acceptance criteria. Read the relevant code (and .knowledge/ or docs/ if present) before deciding anything.\n"
+        "2. If scope, behaviour, error codes, permissions, data shape or migrations are "
         "unclear, DO NOT write code. Reply with the first line exactly `NEEDS_INPUT`, then what you understood, then all "
         "open questions numbered in one list. Stop there.\n"
-        "3. Otherwise implement the change with unit tests for the new or changed behaviour.\n"
+        "3. Otherwise implement the change with unit tests for the new or changed behaviour, following the repo's "
+        "existing test style.\n"
         f"4. Run the affected test classes with `{JAVATEST} . <fully.qualified.TestClass> [...]` (compiles the whole repo "
         "without Maven, ~1 min, exit 0 = all green). Fix until green. Never claim a test passed that you did not run.\n"
         f"5. Stage files by name (never `git add -A`) and commit: `{fmt}` (imperative verb, one line, no trailers, no "
@@ -251,7 +255,7 @@ def plan_prompt(t):
     return (
         "You are planning one task before any code is written. Read only: do not edit files and do not commit.\n\n"
         f"Task:\n{t['text']}\n\nRepo: {t['repo']}. Branch `{t['branch']}` was cut from `origin/{t['base']}`.\n\n"
-        f"1. {ticket_block(t)}Note the acceptance criteria. Read the relevant code and .knowledge/ files.\n"
+        f"1. {ticket_block(t)}Note the acceptance criteria. Read the relevant code (and .knowledge/ or docs/ if present).\n"
         "2. Write the plan in markdown: `## Understanding` (2-4 sentences), `## Changes` (file → what changes; new "
         "classes and methods), `## Decisions` (error codes, permission or authority, transactions, migrations, API and "
         "Swagger changes; write `none` where none apply), `## Tests` (test classes and cases), `## Risks`.\n"
@@ -265,7 +269,7 @@ def review_prompt(t, rnd):
         f"You are an independent code reviewer (round {rnd}). Review ONLY the author's change: "
         f"`git diff origin/{t['base']}...HEAD` and `git log origin/{t['base']}..HEAD` in this worktree. The task was:\n"
         f"{t['text']}\n\nCheck: correctness and edge cases (null handling, empty lists, duplicates), the repo rules in "
-        "CLAUDE.md / .claude/rules/, N+1 or unbounded queries, API contract changes, transactions, missing or weak tests, and whether the "
+        "CLAUDE.md / AGENTS.md / .claude/rules/ if present, N+1 or unbounded queries, API contract changes, transactions, missing or weak tests, and whether the "
         "task is actually fully done. Open the code around each change; do not trust the diff alone. No style nitpicks.\n"
         "Report each finding as `path:line — [high|medium|low] — defect — concrete failure scenario`. Last line exactly "
         "`VERDICT: CLEAN` (nothing high or medium) or `VERDICT: CHANGES`.\nRead-only: never edit, commit or push.")
@@ -282,11 +286,12 @@ def fix_prompt(review_text, rnd):
 
 def pr_prompt(t):
     return (
-        "Draft the pull request for your commits. Use .claude/templates/pull-request.md and the repo's git rules if they "
-        "exist. Title: a short description of the change. Description: fill every template section (N/A where it does "
+        "Draft the pull request for your commits. Use .claude/templates/pull-request.md or the repo's PR template if one "
+        "exists, and its git workflow rules if documented. "
+        "Title: description only, no ticket key or release. Description: fill every template section (N/A where it does "
         f"not apply) from the real diff `git diff origin/{t['base']}...HEAD`; Testing must quote what was actually run; "
-        "if other release branches must also get this change, list them (check `git branch -r --list 'origin/release/*'`). "
-        "End the description with "
+        "If the repo keeps several release branches, list the later ones this change must also reach (check "
+        "`git branch -r --list 'origin/release/*'`). End the description with "
         "`🤖 Generated with [Claude Code](https://claude.com/claude-code)`.\n"
         "Answer with ONLY a fenced ```json block: {\"title\": \"...\", \"description\": \"...\"}.")
 
@@ -306,10 +311,11 @@ def _setup(task):
             raise RuntimeError(f"local branch {task['branch']} already exists; pick another name or delete it")
         WT_ROOT.mkdir(parents=True, exist_ok=True)
         _git(repo_dir, "worktree", "add", "-q", "-b", task["branch"], str(wt), f"origin/{task['base']}")
-        for name in ("application-local.properties", "application-itest.properties"):
-            src = repo_dir / "src/main/resources" / name
-            if src.exists():
-                shutil.copy2(src, wt / "src/main/resources" / name)
+        for rel in config.WORKTREE_COPY:  # untracked local files the build needs, e.g. a local properties file
+            src = repo_dir / rel
+            if src.is_file():
+                (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, wt / rel)
     task["worktree"] = str(wt)
     save(task)
 
@@ -336,7 +342,7 @@ def _draft_pr(task):
 
 
 def _release_parts(name):
-    """release/1.4.0_RC1 -> ((1,4,0), 1, None); release/2.1.0_1.4.0 -> ((2,1,0), 0, (1,4,0))."""
+    """release/5.40.0_RC1 -> ((5,40,0), 1, None); release/6.4.0_5.40.0 -> ((6,4,0), 0, (5,40,0))."""
     if not name.startswith(("release/", "hotfix/")):
         return None
     vers = [tuple(int(x) for x in v.split(".")) for v in re.findall(r"\d+\.\d+\.\d+", name)]
@@ -461,7 +467,7 @@ def create(text, repo, repos, base, branch, targets, skip_plan=False, fix_versio
     ticket = (re.search(r"[A-Z][A-Z0-9]+-\d+", branch or text) or [None])[0]
     branch = branch or ticket
     if not branch or not re.fullmatch(r"[\w./-]+", branch) or branch.startswith(("release/", "hotfix/", "dev", "main")):
-        raise ValueError(f"give a branch name (e.g. {config.TICKET_EXAMPLE})")
+        raise ValueError(f"give a branch name (ticket key, e.g. {config.TICKET_EXAMPLE} or {config.TICKET_EXAMPLE}_2)")
     try:
         base, targets = resolve_branches(repos[repo], base, targets or [])
     except RuntimeError as e:

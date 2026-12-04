@@ -1,5 +1,6 @@
-// Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
-const CFG = typeof window.BOARD_CONFIG === "object" ? window.BOARD_CONFIG : { repos: [], defaultRepo: "" };
+/**
+ * PR Review Board. Created by Siddharta. MIT License, see LICENSE.
+ */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -33,7 +34,7 @@ async function api(path, opts = {}) {
 function parseHash() {
   const h = location.hash.replace(/^#/, "");
   let m = h.match(/^pr-(\d+)$/);
-  if (m) return { repo: CFG.defaultRepo, id: +m[1] };
+  if (m) return { repo: window.BOARD_CONFIG.defaultRepo, id: +m[1] };
   m = h.match(/^([\w-]+)\/(\d+)$/);
   if (m) return { repo: m[1], id: +m[2] };
   return null;
@@ -65,6 +66,7 @@ async function route() {
 // ------------------------------------------------------------------ board + tabs
 
 async function loadBoard(force = false) {
+  if (state.approving) return;  // a refresh mid-approval would bring back the PRs being approved
   try {
     const { body } = await api(`/api/board${force ? "?force=1" : ""}`);
     state.board = body;
@@ -80,8 +82,9 @@ async function loadBoard(force = false) {
 function aiBadge(ai) {
   if (!ai) return "";
   if (ai.state === "running") return `<span class="ai running" title="AI ${esc(ai.kind)} in progress">AI reviewing…</span>`;
+  if (ai.state === "off") return `<span class="ai pending" title="${esc(ai.why || "")}">AI off</span>`;
   if (ai.state === "pending") return `<span class="ai pending" title="Not reviewed at this commit yet">AI queued</span>`;
-  if (ai.state === "error") return `<span class="ai error" title="Review failed, see the PR panel">AI failed</span>`;
+  if (ai.state === "error") return `<span class="ai error" title="${esc(ai.why || "Review failed, see the PR panel")}">AI failed</span>`;
   const counts = Object.entries(ai.counts || {}).map(([k, n]) => `${n} ${k}`).join(", ");
   const via = ai.copiedFrom ? ` ↺#${ai.copiedFrom}` : ai.deltaOf ? ` Δ#${ai.deltaOf}` : "";
   const label = (ai.findings ? `AI: ${ai.findings} (${counts})` : "AI: clean") + via;
@@ -89,8 +92,36 @@ function aiBadge(ai) {
 }
 
 // One verdict per PR: safe only when the AI asks for no closer look, CI passed and the PR is not a draft.
+function reReviewButton(p) {
+  const ai = p.ai;
+  if (!ai || !["pending", "error", "done"].includes(ai.state)) return "";
+  const label = ai.state === "pending" ? "▶ Review now" : "↻ Re-review";
+  return `<button class="re-review" data-repo="${esc(p.repo)}" data-id="${p.id}" data-group="${esc(p.group || "")}"
+    data-done="${ai.state === "done" ? 1 : ""}"
+    title="Run the automatic AI review of this commit now (uses tokens; posted to Bitbucket when AI comments is on)">${label}</button>`;
+}
+
+async function reReview(btn) {
+  if (btn.dataset.done && !confirm(`#${btn.dataset.id} already has an AI review of this commit. Run a fresh one `
+      + "(uses tokens) and post it to Bitbucket again when AI comments is on?")) return;
+  btn.disabled = true;
+  btn.textContent = "Starting…";
+  try {
+    const { status } = await api("/api/review", { method: "POST",
+      body: JSON.stringify({ repo: btn.dataset.repo, pr: +btn.dataset.id, group: btn.dataset.group, auto: true }) });
+    btn.textContent = status === 409 ? "Already running" : "Reviewing…";
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "↻ Re-review";
+    alert(`Could not start the review: ${e.message}`);
+    return;
+  }
+  setTimeout(() => loadBoard(), 1500);
+}
+
 function safety(p) {
   const ai = p.ai;
+  if (ai?.state === "off") return { level: "unknown", label: "Safe? review it yourself", reasons: [ai.why] };
   if (!ai || ai.state === "pending") return { level: "unknown", label: "Safe? not checked yet", reasons: ["AI has not reviewed this commit yet"] };
   if (ai.state === "running") return { level: "unknown", label: "Safe? AI reviewing", reasons: ["AI review in progress"] };
   if (ai.state === "error") return { level: "unsafe", label: "Not safe: AI failed", reasons: ["AI review failed, check the PR yourself"] };
@@ -113,13 +144,27 @@ function safetyBanner(p) {
   const mine = p.myState === "approved" ? ` <span class="small muted">(you already approved)</span>` : "";
   return `<div class="safe-banner ${s.level}"><div class="safe-title">${esc(s.label)}${mine}</div>
     <ul>${s.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
-    <div class="small muted">AI advice only. You still decide and approve yourself.</div></div>`;
+    <div class="small muted">${state.board?.autoApprove ? "Auto approve is ON: a safe PR is approved automatically (never merged)."
+      : "AI advice only. You still decide and approve yourself."}</div></div>`;
 }
 
 async function toggleAuto(field) {
-  const now = field === "post_comments" ? state.board?.autoComment : state.board?.auto;
+  const now = !!{ enabled: state.board?.auto, post_comments: state.board?.autoComment, auto_approve: state.board?.autoApprove,
+    teams_notify: state.board?.teamsOn }[field];
+  if (field === "teams_notify" && !state.board?.teams) {
+    alert("No Teams webhook saved. Put the Workflows webhook URL on one line in ~/.config/pr-review/teams_webhook "
+      + "(chmod 600), then turn this on.");
+    return;
+  }
+  if (field === "auto_approve" && state.board && !("autoApprove" in state.board)) {
+    alert("The running server is older than this page and does not know auto approve. Stop it and run ./start.sh again.");
+    return;
+  }
   if (field === "post_comments" && !now && !confirm("Post AI review comments on Bitbucket from your account automatically?")) return;
-  await api("/api/autoreview", { method: "POST", body: JSON.stringify({ [field]: !now }) });
+  if (field === "auto_approve" && !now && !confirm("Approve on Bitbucket from your account, automatically, every PR shown as \"Safe to approve\" " +
+      "(AI ready-to-approve with no blocker/major, CI green, not a draft)? It never merges. Needs Auto AI review ON.")) return;
+  const { body: saved } = await api("/api/autoreview", { method: "POST", body: JSON.stringify({ [field]: !now }) });
+  if (!(field in saved)) alert("The server did not save this setting. Restart it with ./start.sh.");
   loadBoard();
 }
 
@@ -184,7 +229,7 @@ function renderTabs() {
   const prs = state.board?.prs || [];
   $("#tabs").innerHTML = prs.map((p) => {
     const active = p.repo === state.repo && p.id === state.id ? " active" : "";
-    const short = p.repo === CFG.defaultRepo ? "" : p.repo.split("-")[0] + " ";
+    const short = p.repo === window.BOARD_CONFIG.defaultRepo ? "" : p.repo.split("-")[0] + " ";
     return `<a class="tab${active}" href="#${p.repo}/${p.id}" title="${esc(p.title)}"><span class="dot ${esc(p.ci)}"></span>${esc(short)}#${p.id}${p.ai?.state === "running" ? " ⟳" : p.ai?.worst === "blocker" || p.ai?.worst === "major" ? " !" : ""}</a>`;
   }).join("");
 }
@@ -201,7 +246,7 @@ function readySection(ready) {
       <div><div class="t">#${p.id} ${esc(p.title)}</div>
       <div class="m">${esc(p.repo)} · ${esc(p.author)} · ${esc(p.source)} → ${esc(p.dest)}</div>
       <div class="m why">AI: ${esc(p.ai.human.why)}</div></div>
-      <div class="r">${safetyBadge(p)}${aiBadge(p.ai)}<span class="ci ${esc(p.ci)}">${esc(p.ci)}</span>
+      <div class="r">${safetyBadge(p)}${aiBadge(p.ai)}${reReviewButton(p)}<span class="ci ${esc(p.ci)}">${esc(p.ci)}</span>
         <a href="#${p.repo}/${p.id}" class="small">open</a></div>
     </label>`).join("");
   return `
@@ -217,18 +262,34 @@ async function approveSelected() {
   if (!picks.length) return;
   const list = picks.map((p) => `${p.repo} #${p.id}`).join("\n");
   if (!confirm(`Approve these ${picks.length} PR(s) on Bitbucket as you?\n\n${list}\n\nDid you read each AI summary?`)) return;
+  state.approving = true;
   $("#ready-approve").disabled = true;
+  $("#ready-approve").textContent = "Approving…";
   const byRepo = {};
   for (const p of picks) (byRepo[p.repo] ||= []).push(p.id);
   const failed = [];
   for (const [repo, ids] of Object.entries(byRepo)) {
     try {
-      const { body } = await api("/api/actions", { method: "POST", body: JSON.stringify({ repo, prs: ids, action: "approve" }) });
-      for (const r of body.results || []) if (!r.ok) failed.push(`${repo} #${r.pr}: ${r.detail}`);
-    } catch (e) { failed.push(`${repo}: ${e.message}`); }
+      const { body } = await api("/api/actions", { method: "POST", body: JSON.stringify({ repo, prs: ids, action: "approve", requireSafe: true }) });
+      for (const r of body.results || []) {
+        if (!r.ok) { failed.push(`${repo} #${r.pr}: ${r.detail}`); continue; }
+        const p = (state.board?.prs || []).find((x) => x.repo === repo && x.id === r.pr);
+        if (p) p.myState = "approved";  // leave "Ready to approve" now, without waiting for Bitbucket's list to catch up
+      }
+    } catch (e) { failed.push(`${repo}: ${e.message} (refresh to see whether it was approved)`); }
   }
-  if (failed.length) alert("Some approvals failed:\n" + failed.join("\n"));
+  state.approving = false;
+  if (!parseHash()) renderBoard();
+  if (failed.length) alert("Some PRs were not approved (each one is re-checked on Bitbucket right before approving):\n" + failed.join("\n"));
   loadBoard(true);
+}
+
+const hhmmss = (t) => t ? new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "never";
+
+function checkedText(b) {
+  const recent = (b.changes || []).filter((c) => Date.now() / 1000 - c.at < 600);
+  const last = recent.length ? ` · <span class="small" title="${esc(recent.map((c) => `${hhmmss(c.at)} ${c.text}`).join("\n"))}">latest change ${esc(hhmmss(recent[0].at))}: ${esc(recent[0].text)}</span>` : "";
+  return `checked ${esc(hhmmss(b.checkedAt))}, watching for updates every ${b.watchEvery || 30}s (↻ re-checks now)${last}`;
 }
 
 function renderBoard() {
@@ -241,14 +302,22 @@ function renderBoard() {
       <span class="dot ${esc(p.ci)}" style="width:9px;height:9px;border-radius:50%;display:inline-block"></span>
       <div><div class="t">#${p.id} ${esc(p.title)}</div>
       <div class="m">${esc(p.repo)} · ${esc(p.author)} · ${esc(p.source)} → ${esc(p.dest)} · updated ${esc(p.updated.slice(0, 10))}</div></div>
-      <div class="r">${p.draft ? `<span class="badge grey">draft</span>` : ""}${safetyBadge(p)}${aiBadge(p.ai)}<span class="ci ${esc(p.ci)}">${esc(p.ci)}</span>${p.myState ? `<span class="badge new">${esc(p.myState)}</span>` : ""}</div>
+      <div class="r">${p.draft ? `<span class="badge grey">draft</span>` : ""}${safetyBadge(p)}${aiBadge(p.ai)}${reReviewButton(p)}<span class="ci ${esc(p.ci)}">${esc(p.ci)}</span>${p.myState ? `<span class="badge new">${esc(p.myState)}</span>` : ""}</div>
     </a>`).join("");
   $("#content").innerHTML = `
     <div class="pr-head"><h1>Waiting for your review</h1>
-      <div class="sub">Open PRs where you are a reviewer · refreshed every 2 min ·
+      <div class="sub">Open PRs where you are a reviewer · ${checkedText(b)} ·
         <button id="btn-auto" class="auto-toggle ${b.auto ? "on" : "off"}" title="Review every new PR / new commit automatically">Auto AI review: ${b.auto ? "ON" : "OFF"}</button>
         <button id="btn-auto-comment" class="auto-toggle ${b.autoComment ? "on" : "off"}" title="Post the AI review as Bitbucket comments (summary + inline on added lines)">AI comments: ${b.autoComment ? "ON" : "OFF"}</button>
+        <button id="btn-auto-approve" class="auto-toggle ${b.autoApprove ? "on" : "off"}" title="Approve (never merge) every PR shown as Safe to approve, once per commit">Auto approve if safe: ${b.autoApprove ? "ON" : "OFF"}</button>
+        <button id="btn-teams" class="auto-toggle ${b.teams && b.teamsOn ? "on" : "off"}" title="Post review results and auto-approvals to the Teams channel of your Workflows webhook">Teams: ${!b.teams ? "not set up" : b.teamsOn ? "ON" : "OFF"}</button>
         <button id="btn-email" class="auto-toggle ${b.email ? "on" : "off"}" title="Where AI review notifications are emailed">Email: ${b.email ? "set up" : "not set up"}</button>${b.error ? ` · <span class="err">${esc(b.error)}</span>` : ""}</div></div>
+    <div class="ai-settings">
+      <label class="model-pick" title="Claude model for AI reviews and Ask agent. A commit already reviewed is not reviewed again; use Re-run review">AI review model
+        <select id="review-model">${modelOptions(b.reviewModel)}</select></label>
+      ${limitButton(b.usage)}
+    </div>
+    ${limitBanner(b.usage)}
     ${readySection(ready)}
     <div class="board-list">${rows || `<div class="muted">${ready.length ? "Nothing else waiting." : "Nothing waiting. Open any PR by number above."}</div>`}</div>`;
   const pickCount = () => { const n = document.querySelectorAll(".ready-pick:checked").length;
@@ -260,7 +329,79 @@ function renderBoard() {
   if ($("#ready-approve")) $("#ready-approve").onclick = (e) => { e.preventDefault(); approveSelected(); };
   $("#btn-auto").onclick = (e) => { e.preventDefault(); toggleAuto("enabled"); };
   $("#btn-auto-comment").onclick = (e) => { e.preventDefault(); toggleAuto("post_comments"); };
+  $("#btn-auto-approve").onclick = (e) => { e.preventDefault(); toggleAuto("auto_approve"); };
   $("#btn-email").onclick = (e) => { e.preventDefault(); openEmailDialog(); };
+  $("#btn-teams").onclick = (e) => { e.preventDefault(); toggleAuto("teams_notify"); };
+  $("#review-model").onchange = (e) => setReviewModel(e.target.value);
+  for (const b of document.querySelectorAll(".re-review")) b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); reReview(b); };
+  if ($("#btn-limit")) $("#btn-limit").onclick = (e) => { e.preventDefault(); openLimitDialog(); };
+}
+
+const REVIEW_MODELS = [["", "Claude Code default"], ["opus", "Opus (deepest, slowest)"], ["sonnet", "Sonnet (balanced)"],
+  ["haiku", "Haiku (fastest, cheapest)"]];
+
+function modelOptions(current) {
+  const list = REVIEW_MODELS.some(([v]) => v === (current || "")) ? REVIEW_MODELS : [...REVIEW_MODELS, [current, current]];
+  return list.map(([v, label]) => `<option value="${esc(v)}" ${v === (current || "") ? "selected" : ""}>${esc(label)}</option>`).join("");
+}
+
+const fmtTokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n || 0);
+
+function limitButton(u) {
+  if (!u) return "";
+  const cls = !u.enabled ? "off" : u.over ? "warn" : "on";
+  const text = u.enabled ? `${u.pct}% of ${fmtTokens(u.weekly_tokens)} this week` : `OFF · ${fmtTokens(u.used)} used this week`;
+  return `<button id="btn-limit" class="auto-toggle ${cls}" title="Weekly token limit for this board's Claude runs">Token limit: ${esc(text)}</button>`;
+}
+
+function limitBanner(u) {
+  if (!u || !u.paused) return "";
+  return `<div class="limit-banner">Auto AI review is paused: ${u.pct}% of the weekly token limit is used
+    (${fmtTokens(u.used)} of ${fmtTokens(u.weekly_tokens)}, limit at ${u.threshold_pct}%). It resumes by itself when usage over the
+    last 7 days drops below ${u.threshold_pct}%. Raise the limit or turn it off under <b>Token limit</b> to resume now.</div>`;
+}
+
+async function openLimitDialog() {
+  const { body: u } = await api("/api/usage");
+  let dlg = document.getElementById("limit-dialog");
+  if (!dlg) { dlg = document.createElement("dialog"); dlg.id = "limit-dialog"; document.body.appendChild(dlg); }
+  const rows = Object.entries(u.bySource || {}).map(([k, s]) =>
+    `<tr><td>${esc(k)}</td><td>${s.runs}</td><td>${fmtTokens(s.tokens)}</td><td>$${s.cost}</td></tr>`).join("")
+    || `<tr><td colspan="4" class="muted">No Claude runs in the last 7 days.</td></tr>`;
+  dlg.innerHTML = `
+    <form method="dialog" class="email-form limit-form">
+      <h2>Weekly token limit</h2>
+      <p class="small muted">Counts the tokens of every Claude run this board starts (AI reviews, Ask agent, agents, Task Runner,
+        Jira lookups) over the last 7 days: input + cache writes + output. Other Claude Code use on your account is not counted.</p>
+      <label class="check"><input type="checkbox" name="enabled" ${u.enabled ? "checked" : ""}> Use the token limit</label>
+      <label>Weekly token budget <input name="weekly_tokens" type="number" min="10000" step="100000" required value="${u.weekly_tokens}"></label>
+      <label>Pause Auto AI review at (% of budget) <input name="threshold_pct" type="number" min="1" max="100" required value="${u.threshold_pct}"></label>
+      <p class="small">Used this week: <b>${fmtTokens(u.used)}</b> (${u.pct}% of budget), ${u.runs} runs, about $${u.cost}.
+        Cache reads, not counted: ${fmtTokens(u.cacheRead)}.</p>
+      <table class="limit-table"><tr><th>Source</th><th>Runs</th><th>Tokens</th><th>Cost</th></tr>${rows}</table>
+      <p class="small muted">When the limit is reached, Auto AI review turns off and scheduled agents are skipped. Buttons you press
+        yourself still work. Auto AI review turns back on once usage drops below the limit.</p>
+      <div class="email-actions"><span class="form-msg small err" style="flex:1"></span>
+        <button value="cancel" formnovalidate>Close</button><button id="limit-save" value="default">Save</button></div>
+    </form>`;
+  const form = dlg.querySelector("form");
+  dlg.querySelector("#limit-save").onclick = async (e) => {
+    e.preventDefault();
+    if (!form.reportValidity()) return;
+    const data = { enabled: form.enabled.checked, weekly_tokens: +form.weekly_tokens.value, threshold_pct: +form.threshold_pct.value };
+    const res = await fetch("/api/usage", { method: "POST", headers: { "Content-Type": "application/json", "X-Board-Token": window.BOARD_TOKEN }, body: JSON.stringify(data) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { dlg.querySelector(".form-msg").textContent = body.error || `HTTP ${res.status}`; return; }
+    dlg.close();
+    loadBoard();
+  };
+  dlg.showModal();
+}
+
+async function setReviewModel(model) {
+  const { body: saved } = await api("/api/autoreview", { method: "POST", body: JSON.stringify({ review_model: model }) });
+  if (!("review_model" in saved)) alert("The server did not save the model. Restart it with ./start.sh.");
+  loadBoard();
 }
 
 // ------------------------------------------------------------------ diff rendering
@@ -587,9 +728,26 @@ $("#open-form").onsubmit = (ev) => {
 };
 $("#input").addEventListener("keydown", (ev) => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) agent("ask"); });
 
-window.addEventListener("hashchange", route);
-loadBoard();
-setInterval(() => loadBoard(), 120000);
-route();
+function setPanelHidden(hidden) {
+  document.getElementById("app").classList.toggle("panel-hidden", hidden);
+  const btn = document.getElementById("panel-toggle");
+  // Inside the panel's top-right corner while it is open; in the top bar while it is hidden, so it can be reopened.
+  if (hidden) document.querySelector(".topbar").prepend(btn);
+  else document.querySelector(".panel-head").append(btn);
+  const label = hidden ? "Show reviewer panel" : "Hide reviewer panel";
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.setAttribute("aria-expanded", String(!hidden));
+  try { localStorage.setItem("prPanelHidden", hidden ? "1" : "0"); } catch (e) {}
+}
+document.getElementById("panel-toggle").addEventListener("click", () =>
+  setPanelHidden(!document.getElementById("app").classList.contains("panel-hidden")));
+let panelHiddenSaved = false;
+try { panelHiddenSaved = localStorage.getItem("prPanelHidden") === "1"; } catch (e) {}
+setPanelHidden(panelHiddenSaved);
 
-document.getElementById("open-repo").innerHTML = CFG.repos.map((r) => `<option>${r}</option>`).join("");
+$("#open-repo").innerHTML = window.BOARD_CONFIG.repos.map((r) => `<option>${esc(r)}</option>`).join("");
+window.addEventListener("hashchange", route);
+loadBoard(true);  // a page reload re-checks every PR on Bitbucket, including Safe to approve
+setInterval(() => loadBoard(), 15000);
+route();

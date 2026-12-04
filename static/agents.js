@@ -1,4 +1,6 @@
-// Copyright (c) 2026 Siddharta. MIT License — see LICENSE.
+/**
+ * PR Review Board. Created by Siddharta. MIT License, see LICENSE.
+ */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -27,8 +29,7 @@ const md = (t) => {
   }
   return inline(out.join("\n")).replace(/<\/table>\n/g, "</table>").replace(/<\/h([23])>\n/g, "</h$1>");
 };
-const CFG = typeof window.BOARD_CONFIG === "object" ? window.BOARD_CONFIG : { repos: [], defaultRepo: "", ticketExample: "PROJ-123" };
-const REPOS = CFG.repos;
+const REPOS = window.BOARD_CONFIG.repos;
 document.getElementById("tr-repo").innerHTML = REPOS.map((r) => `<option>${r}</option>`).join("");
 const SCHED = [[0, "Schedule: off"], [30, "every 30 min"], [60, "every hour"], [180, "every 3 h"], [1440, "daily"]];
 
@@ -71,7 +72,7 @@ function render() {
     <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
       <div class="top" style="display:flex;gap:8px;align-items:center"><span class="name"><b>${esc(sup.name)}</b></span><span class="pill ${sc}">${sl}</span></div>
       <div class="muted small">${esc(sup.about)}</div>
-      <textarea data-draft="supervisor" placeholder="Ask about the other agents, e.g. 'Did the Ticket Planner's plan check the API side?'">${esc(state.drafts.supervisor || "")}</textarea>
+      <textarea data-draft="supervisor" placeholder="Ask about the other agents, e.g. 'Did the Jira Planner's last plan check the API docs?'">${esc(state.drafts.supervisor || "")}</textarea>
       <div class="actions-row">
         <button class="primary" data-run="supervisor" ${sup.running.length ? "disabled" : ""}>Ask supervisor</button>
         <button data-audit="1" ${sup.running.length ? "disabled" : ""}>Audit all runs (24h)</button>

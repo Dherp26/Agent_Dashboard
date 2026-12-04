@@ -1,20 +1,22 @@
 {
-  "bitbucket": {
-    "workspace": "your-workspace",
-    "me_uuid": "{00000000-0000-0000-0000-000000000000}",
-    "me_account_id": "000000:00000000-0000-0000-0000-000000000000",
-    "curl_cfg": "~/.config/bitbucket/curl.cfg"
-  },
+  "workspace": "your-bitbucket-workspace",
+  "me_uuid": "{00000000-0000-0000-0000-000000000000}",
+  "me_account_id": "000000:00000000-0000-0000-0000-000000000000",
   "repos": {
-    "backend": "~/code/backend",
-    "frontend": "~/code/frontend"
+    "my-service": "~/code/my-service",
+    "my-other-service": "~/code/my-other-service"
   },
-  "board_repos": ["backend", "frontend"],
-  "default_reviewers": {
-    "backend": ["000000:11111111-1111-1111-1111-111111111111"]
+  "board_repos": ["my-service", "my-other-service"],
+  "discover_repos": false,
+  "no_ai_repos": ".*-config",
+  "reviewers": {
+    "my-service": ["000000:11111111-1111-1111-1111-111111111111"]
   },
   "worktree_root": "~/code/worktrees",
+  "worktree_copy_files": [],
+  "bitbucket_curl_cfg": "~/.config/bitbucket/curl.cfg",
+  "jira_site": "your-company.atlassian.net",
   "jira_cloud_id": "",
   "ticket_example": "PROJ-123",
-  "port": 8765
+  "review_model": ""
 }
